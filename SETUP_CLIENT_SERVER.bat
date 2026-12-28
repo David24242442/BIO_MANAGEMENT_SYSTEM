@@ -16,6 +16,7 @@ if %errorLevel% neq 0 (
     exit /b 1
 )
 
+set "BIOTRACK_SCRIPT_DIR=%~dp0"
 powershell -NoProfile -ExecutionPolicy Bypass -Command "Invoke-Expression ([System.IO.File]::ReadAllText('%~f0'))"
 set EXIT_CODE=%ERRORLEVEL%
 echo.
@@ -31,8 +32,7 @@ exit /b %EXIT_CODE%
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-$SourceRoot  = Split-Path -Parent $MyInvocation.MyCommand.Path
-if (-not $SourceRoot) { $SourceRoot = (Get-Location).Path }
+$SourceRoot  = if ($env:BIOTRACK_SCRIPT_DIR) { $env:BIOTRACK_SCRIPT_DIR.TrimEnd('\') } else { (Get-Location).Path }
 $XamppDir    = 'C:\xampp'
 $InstallRoot = 'C:\xampp\htdocs\bio-attendance'
 $RepoRoot    = $InstallRoot

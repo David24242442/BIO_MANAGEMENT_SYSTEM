@@ -7,6 +7,7 @@ REM Run this on YOUR Developer PC to generate a locked, compiled-only ZIP
 REM for a client company (minified Vue 3 dist + compiled Python .pyc bytecode).
 REM Automatically detects & installs Python 3.12 / Node.js LTS if missing!
 REM ============================================================================
+set "BIOTRACK_SCRIPT_DIR=%~dp0"
 powershell -NoProfile -ExecutionPolicy Bypass -Command "Invoke-Expression ([System.IO.File]::ReadAllText('%~f0'))"
 set EXIT_CODE=%ERRORLEVEL%
 echo.
@@ -18,8 +19,7 @@ exit /b %EXIT_CODE%
 #>
 
 $ErrorActionPreference = 'Stop'
-$RepoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
-if (-not $RepoRoot) { $RepoRoot = (Get-Location).Path }
+$RepoRoot = if ($env:BIOTRACK_SCRIPT_DIR) { $env:BIOTRACK_SCRIPT_DIR.TrimEnd('\') } else { (Get-Location).Path }
 
 function Refresh-SessionPath {
     $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
