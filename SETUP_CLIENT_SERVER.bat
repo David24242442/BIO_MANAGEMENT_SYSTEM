@@ -195,12 +195,19 @@ if (-not $pythonCmd) {
 }
 Write-Ok "Python available: $((python --version) 2>&1)"
 
-$nodeCmd = Get-Command node -ErrorAction SilentlyContinue
-if (-not $nodeCmd) {
-    Write-Warn "Node.js LTS not found."
-    Install-WithWinget 'OpenJS.NodeJS.LTS' 'Node.js LTS'
+$PrebuiltFrontendDir = Join-Path $RepoRoot 'frontend-dist'
+$IsCompiledRelease   = Test-Path (Join-Path $PrebuiltFrontendDir 'index.html')
+
+if ($IsCompiledRelease) {
+    Write-Ok "Compiled-only client release detected (frontend-dist/). Node.js is NOT required on this client PC."
+} else {
+    $nodeCmd = Get-Command node -ErrorAction SilentlyContinue
+    if (-not $nodeCmd) {
+        Write-Warn "Node.js LTS not found (required only when building from developer source)."
+        Install-WithWinget 'OpenJS.NodeJS.LTS' 'Node.js LTS'
+    }
+    Write-Ok "Node.js available: $(node -v)"
 }
-Write-Ok "Node.js available: $(node -v)"
 
 $nssmCmd = Get-Command nssm -ErrorAction SilentlyContinue
 if (-not $nssmCmd -and -not (Test-Path 'C:\Windows\System32\nssm.exe')) {
@@ -322,7 +329,7 @@ if (-not $hasFastApi) {
     Ensure-InternetForDownload "Installing Python backend dependencies (FastAPI, PyMySQL, pyzk, openpyxl, ReportLab)"
     Push-Location $BackendDir
     & $venvPip install --upgrade pip
-    & $venvPip install -e .
+    & $venvPython -c "import subprocess, sys, tomllib; deps = tomllib.load(open('pyproject.toml','rb'))['project']['dependencies']; subprocess.check_call([sys.executable, '-m', 'pip', 'install', *deps])"
     Pop-Location
 }
 Write-Ok "Python virtual environment and ZKTeco/FastAPI dependencies ready."
@@ -348,20 +355,27 @@ nssm start $svcName
 Write-Ok "Windows Service '$svcName' installed and running on 127.0.0.1:8000."
 
 # ==============================================================================
-# 6. BUILD OFFLINE VUE 3 SPA & DEPLOY TO XAMPP HTDOCS
+# 6. DEPLOY COMPILED VUE 3 PRODUCTION BUNDLE TO XAMPP HTDOCS
 # ==============================================================================
-Write-Step "6/9  Building Vue 3 LAN Web Portal & Deploying to $HtdocsApp"
-
-Push-Location $FrontendDir
-if (-not (Test-Path (Join-Path $FrontendDir 'node_modules'))) {
-    Ensure-InternetForDownload "Installing Vue 3 / Vite frontend packages (npm install)"
-    npm install
-}
-npm run build:fast
-Pop-Location
+Write-Step "6/9  Deploying Compiled Vue 3 Production Bundle to $HtdocsApp"
 
 if (-not (Test-Path $HtdocsApp)) { New-Item -ItemType Directory -Path $HtdocsApp -Force | Out-Null }
-Copy-Item -Path "$FrontendDir\dist\*" -Destination $HtdocsApp -Recurse -Force
+Get-ChildItem -Path $HtdocsApp -Force | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+
+if ($IsCompiledRelease) {
+    Copy-Item -Path "$PrebuiltFrontendDir\*" -Destination $HtdocsApp -Recurse -Force
+    Write-Ok "Deployed locked pre-compiled Vue 3 build (frontend-dist/) directly to $HtdocsApp."
+} else {
+    Push-Location $FrontendDir
+    if (-not (Test-Path (Join-Path $FrontendDir 'node_modules'))) {
+        Ensure-InternetForDownload "Installing Vue 3 / Vite frontend packages (npm install)"
+        npm install
+    }
+    npm run build:fast
+    Pop-Location
+    Copy-Item -Path "$FrontendDir\dist\*" -Destination $HtdocsApp -Recurse -Force
+    Write-Ok "Built Vue 3 production bundle and deployed minified dist/ to $HtdocsApp."
+}
 Copy-Item -Path (Join-Path $RepoRoot 'deploy\xampp\.htaccess') -Destination "$HtdocsApp\.htaccess" -Force
 Write-Ok "Vue 3 production bundle deployed to $HtdocsApp."
 
