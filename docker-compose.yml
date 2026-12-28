@@ -1,0 +1,52 @@
+services:
+  db:
+    image: mariadb:11.4
+    container_name: bio_attendance_db
+    restart: unless-stopped
+    environment:
+      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:-changeme_root}
+      MARIADB_DATABASE: ${DB_NAME:-bio_attendance}
+      MARIADB_USER: ${DB_USER:-bio_user}
+      MARIADB_PASSWORD: ${DB_PASSWORD:-changeme_app}
+      TZ: ${APP_TIMEZONE:-Africa/Accra}
+    ports:
+      - "3306:3306"
+    volumes:
+      - mariadb_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: bio_attendance_backend
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: mysql+pymysql://${DB_USER:-bio_user}:${DB_PASSWORD:-changeme_app}@db:3306/${DB_NAME:-bio_attendance}?charset=utf8mb4
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-replace_with_64_hex_secret_in_production}
+      BIOMETRIC_MASTER_KEY: ${BIOMETRIC_MASTER_KEY:-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef}
+      APP_TIMEZONE: ${APP_TIMEZONE:-Africa/Accra}
+      ENABLE_BACKGROUND_SYNC: "true"
+    ports:
+      - "8000:8000"
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: bio_attendance_web
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "80:80"
+
+volumes:
+  mariadb_data:
