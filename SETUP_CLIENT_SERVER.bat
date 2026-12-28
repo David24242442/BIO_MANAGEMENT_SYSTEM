@@ -31,12 +31,14 @@ exit /b %EXIT_CODE%
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-$RepoRoot    = Split-Path -Parent $MyInvocation.MyCommand.Path
-if (-not $RepoRoot) { $RepoRoot = (Get-Location).Path }
-$BackendDir  = Join-Path $RepoRoot 'backend'
-$FrontendDir = Join-Path $RepoRoot 'frontend'
+$SourceRoot  = Split-Path -Parent $MyInvocation.MyCommand.Path
+if (-not $SourceRoot) { $SourceRoot = (Get-Location).Path }
 $XamppDir    = 'C:\xampp'
-$HtdocsApp   = 'C:\xampp\htdocs\bio-attendance\dist'
+$InstallRoot = 'C:\xampp\htdocs\bio-attendance'
+$RepoRoot    = $InstallRoot
+$BackendDir  = Join-Path $InstallRoot 'backend'
+$FrontendDir = Join-Path $InstallRoot 'frontend'
+$HtdocsApp   = Join-Path $InstallRoot 'dist'
 $BackupDir   = 'C:\BioTrackBackups'
 
 function Write-Step($msg) {
@@ -187,6 +189,75 @@ if (-not (Test-Path "$XamppDir\apache\bin\httpd.exe") -or -not (Test-Path "$Xamp
     }
 }
 Write-Ok "XAMPP found at $XamppDir."
+
+# Always stage / auto-unzip the project into C:\xampp\htdocs\bio-attendance
+if (-not (Test-Path $InstallRoot)) {
+    New-Item -ItemType Directory -Path $InstallRoot -Force | Out-Null
+}
+
+$releaseZip = Get-ChildItem -Path $SourceRoot -Filter '*-release.zip' -File -ErrorAction SilentlyContinue |
+    Sort-Object LastWriteTime -Descending | Select-Object -First 1
+if (-not $releaseZip -and (Test-Path (Join-Path $SourceRoot 'releases'))) {
+    $releaseZip = Get-ChildItem -Path (Join-Path $SourceRoot 'releases') -Filter '*-release.zip' -File -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTime -Descending | Select-Object -First 1
+}
+if (-not $releaseZip) {
+    $releaseZip = Get-ChildItem -Path $SourceRoot -Filter '*.zip' -File -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTime -Descending | Select-Object -First 1
+}
+
+if ($releaseZip) {
+    Write-Host "Detected release archive: $($releaseZip.FullName)" -ForegroundColor White
+    Write-Host "Extracting automatically into $InstallRoot ..." -ForegroundColor White
+    $tmpUnzip = Join-Path $env:TEMP ("biotrack_unzip_" + [guid]::NewGuid().ToString('N'))
+    Expand-Archive -Path $releaseZip.FullName -DestinationPath $tmpUnzip -Force
+    $innerEntries = Get-ChildItem -Path $tmpUnzip
+    $unzipSource = if ($innerEntries.Count -eq 1 -and $innerEntries[0].PSIsContainer -and -not (Test-Path (Join-Path $tmpUnzip 'backend'))) {
+        $innerEntries[0].FullName
+    } else {
+        $tmpUnzip
+    }
+    foreach ($item in Get-ChildItem -Path $unzipSource -Force) {
+        if ($item.Name -eq '.env') { continue }
+        $destPath = Join-Path $InstallRoot $item.Name
+        if ($item.Name -eq 'backend' -and (Test-Path $destPath)) {
+            Get-ChildItem -Path $item.FullName -Force | Where-Object { $_.Name -notin @('.venv', 'logs') } | ForEach-Object {
+                Copy-Item -Path $_.FullName -Destination $destPath -Recurse -Force
+            }
+        } else {
+            Copy-Item -Path $item.FullName -Destination $InstallRoot -Recurse -Force
+        }
+    }
+    Remove-Item -Path $tmpUnzip -Recurse -Force -ErrorAction SilentlyContinue
+    Write-Ok "Unzipped client package into $InstallRoot."
+} elseif (-not ($SourceRoot.TrimEnd('\').Equals($InstallRoot.TrimEnd('\'), [System.StringComparison]::OrdinalIgnoreCase))) {
+    Write-Host "Staging project files from $SourceRoot -> $InstallRoot ..." -ForegroundColor White
+    $itemsToStage = @('backend', 'frontend-dist', 'deploy', 'scripts', '.env.example', 'SETUP_CLIENT_SERVER.bat')
+    if (-not (Test-Path (Join-Path $SourceRoot 'frontend-dist'))) {
+        $itemsToStage += 'frontend'
+    }
+    foreach ($name in $itemsToStage) {
+        $srcItem = Join-Path $SourceRoot $name
+        if (-not (Test-Path $srcItem)) { continue }
+        $destItem = Join-Path $InstallRoot $name
+        if ($name -eq 'backend' -and (Test-Path $destItem)) {
+            Get-ChildItem -Path $srcItem -Force | Where-Object { $_.Name -notin @('.venv', 'logs', '__pycache__') } | ForEach-Object {
+                Copy-Item -Path $_.FullName -Destination $destItem -Recurse -Force
+            }
+        } else {
+            Copy-Item -Path $srcItem -Destination $InstallRoot -Recurse -Force
+        }
+    }
+    Write-Ok "Staged project into permanent directory: $InstallRoot."
+}
+
+# Harden parent C:\xampp\htdocs\bio-attendance against accidental browsing on default XAMPP port 80
+$parentHtaccess = @"
+Options -Indexes
+RedirectMatch 403 ^/bio-attendance/(backend|frontend|deploy|scripts|\.env|SETUP_CLIENT_SERVER\.bat)
+"@
+Set-Content -Path (Join-Path $InstallRoot '.htaccess') -Value $parentHtaccess -Encoding ASCII
+Write-Ok "Secured $InstallRoot (backend, scripts, and .env blocked from direct web browsing)."
 
 $pythonCmd = Get-Command python -ErrorAction SilentlyContinue
 if (-not $pythonCmd) {
