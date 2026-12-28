@@ -259,12 +259,54 @@ RedirectMatch 403 ^/bio-attendance/(backend|frontend|deploy|scripts|\.env|SETUP_
 Set-Content -Path (Join-Path $InstallRoot '.htaccess') -Value $parentHtaccess -Encoding ASCII
 Write-Ok "Secured $InstallRoot (backend, scripts, and .env blocked from direct web browsing)."
 
-$pythonCmd = Get-Command python -ErrorAction SilentlyContinue
-if (-not $pythonCmd) {
-    Write-Warn "Python 3.12 not found."
-    Install-WithWinget 'Python.Python.3.12' 'Python 3.12'
+function Find-RealPython {
+    Refresh-SessionPath
+    $candidates = @()
+    foreach ($cmd in (Get-Command python, python3 -All -ErrorAction SilentlyContinue)) {
+        if ($cmd.Source -and ($cmd.Source -notlike '*\Microsoft\WindowsApps\*')) {
+            $candidates += $cmd.Source
+        }
+    }
+    $searchRoots = @(
+        "$env:LOCALAPPDATA\Programs\Python",
+        'C:\Program Files\Python312',
+        'C:\Program Files\Python313',
+        'C:\Program Files\Python311',
+        'C:\Python312',
+        'C:\Python311'
+    )
+    foreach ($root in $searchRoots) {
+        if (Test-Path $root) {
+            if (Test-Path (Join-Path $root 'python.exe')) {
+                $candidates += (Join-Path $root 'python.exe')
+            } else {
+                Get-ChildItem -Path $root -Directory -Filter 'Python3*' -ErrorAction SilentlyContinue |
+                    Sort-Object Name -Descending | ForEach-Object {
+                        $exe = Join-Path $_.FullName 'python.exe'
+                        if (Test-Path $exe) { $candidates += $exe }
+                    }
+            }
+        }
+    }
+    foreach ($exe in ($candidates | Select-Object -Unique)) {
+        try {
+            $out = & $exe -c "import sys; print(sys.version_info[0])" 2>$null
+            if ($LASTEXITCODE -eq 0 -and $out -eq '3') { return $exe }
+        } catch {}
+    }
+    return $null
 }
-Write-Ok "Python available: $((python --version) 2>&1)"
+
+$PythonExe = Find-RealPython
+if (-not $PythonExe) {
+    Write-Warn "Real Python 3.12 not found (ignoring Windows Store alias)."
+    Install-WithWinget 'Python.Python.3.12' 'Python 3.12'
+    $PythonExe = Find-RealPython
+    if (-not $PythonExe) {
+        throw "Python 3.12 installation completed but python.exe was not detected. Please reopen this script as Administrator."
+    }
+}
+Write-Ok "Python available: $((& $PythonExe --version) 2>&1) ($PythonExe)"
 
 $PrebuiltFrontendDir = Join-Path $RepoRoot 'frontend-dist'
 $IsCompiledRelease   = Test-Path (Join-Path $PrebuiltFrontendDir 'index.html')
@@ -390,7 +432,7 @@ $venvPython = Join-Path $BackendDir '.venv\Scripts\python.exe'
 $venvPip    = Join-Path $BackendDir '.venv\Scripts\pip.exe'
 if (-not (Test-Path $venvPython)) {
     Push-Location $BackendDir
-    python -m venv .venv
+    & $PythonExe -m venv .venv
     Pop-Location
 }
 
