@@ -172,8 +172,17 @@ if ([string]::IsNullOrWhiteSpace($DbName)) { $DbName = "bio_attendance" }
 $TimeZone = Read-Host "Office Timezone [Africa/Accra]"
 if ([string]::IsNullOrWhiteSpace($TimeZone)) { $TimeZone = "Africa/Accra" }
 
+$CustomInstallRoot = Read-Host "Install Directory [$InstallRoot]"
+if (-not [string]::IsNullOrWhiteSpace($CustomInstallRoot)) {
+    $InstallRoot = $CustomInstallRoot.Trim().TrimEnd('\')
+    $RepoRoot    = $InstallRoot
+    $BackendDir  = Join-Path $InstallRoot 'backend'
+    $FrontendDir = Join-Path $InstallRoot 'frontend'
+    $HtdocsApp   = Join-Path $InstallRoot 'dist'
+}
+
 $LanIp = Get-PrimaryLanIp
-Write-Ok "Client: '$ClientName' | LAN IP: $LanIp | HTTP: $HttpPort | HTTPS: $HttpsPort | DB: $DbName"
+Write-Ok "Client: '$ClientName' | Dir: $InstallRoot | LAN IP: $LanIp | HTTP: $HttpPort | HTTPS: $HttpsPort | DB: $DbName"
 
 # ==============================================================================
 # 2. DETECT & INSTALL MISSING PREREQUISITES (XAMPP, PYTHON, NODE, NSSM)
