@@ -683,7 +683,17 @@ DNS.2 = localhost
 "@ | Set-Content -Path $sanCfg -Encoding ASCII
 
     if (Test-Path $opensslExe) {
-        & $opensslExe req -x509 -nodes -days 3650 -newkey rsa:2048 -keyout $keyFile -out $crtFile -config $sanCfg 2>$null
+        $prevEapSsl = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            & $opensslExe req -x509 -nodes -days 3650 -newkey rsa:2048 -keyout $keyFile -out $crtFile -config $sanCfg 2>$null
+            $sslCode = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $prevEapSsl
+        }
+        if ($sslCode -ne 0 -or -not (Test-Path $crtFile)) {
+            throw "OpenSSL failed to generate SSL certificate (exit code $sslCode)."
+        }
         Write-Ok "Generated 10-year LAN SSL certificate ($crtFile) for IP $LanIp."
     }
 }
@@ -768,15 +778,22 @@ Set-Content -Path $vhostsConf -Value $vhostsRaw -Encoding ASCII
 
 # Stop any standalone XAMPP Control Panel httpd.exe and verify Apache config syntax first
 Get-Process -Name 'httpd' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-$syntaxCheck = & "$XamppDir\apache\bin\httpd.exe" -t 2>&1
-if ($LASTEXITCODE -ne 0) {
-    throw "Apache httpd.conf syntax check failed:`n$($syntaxCheck -join "`n")"
-}
+$prevEapHttpd = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
+try {
+    $syntaxCheck = & "$XamppDir\apache\bin\httpd.exe" -t 2>&1
+    $syntaxCode = $LASTEXITCODE
+    if ($syntaxCode -ne 0) {
+        throw "Apache httpd.conf syntax check failed:`n$($syntaxCheck -join "`n")"
+    }
 
-$apacheSvc = Get-Service -Name 'Apache2.4' -ErrorAction SilentlyContinue
-if (-not $apacheSvc) {
-    & "$XamppDir\apache\bin\httpd.exe" -k install -n "Apache2.4" | Out-Null
-    sc.exe config Apache2.4 start= auto | Out-Null
+    $apacheSvc = Get-Service -Name 'Apache2.4' -ErrorAction SilentlyContinue
+    if (-not $apacheSvc) {
+        & "$XamppDir\apache\bin\httpd.exe" -k install -n "Apache2.4" 2>&1 | Out-Null
+        sc.exe config Apache2.4 start= auto 2>&1 | Out-Null
+    }
+} finally {
+    $ErrorActionPreference = $prevEapHttpd
 }
 Restart-Service -Name 'Apache2.4' -Force
 Write-Ok "Apache2.4 Windows Service configured and running on HTTP :$HttpPort and HTTPS :$HttpsPort."
