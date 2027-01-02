@@ -32,6 +32,11 @@ exit /b %EXIT_CODE%
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
+$LogPath = 'C:\BioTrack_Setup_Log.txt'
+$DesktopLogPath = Join-Path $env:USERPROFILE 'Desktop\BioTrack_Setup_Log.txt'
+try { Start-Transcript -Path $LogPath -Force | Out-Null } catch {}
+
+$script:CurrentStage = 'Initialization'
 $SourceRoot  = if ($env:BIOTRACK_SCRIPT_DIR) { $env:BIOTRACK_SCRIPT_DIR.TrimEnd('\') } else { (Get-Location).Path }
 $XamppDir    = 'C:\xampp'
 $InstallRoot = 'C:\xampp\htdocs\bio-attendance'
@@ -42,6 +47,7 @@ $HtdocsApp   = Join-Path $InstallRoot 'dist'
 $BackupDir   = 'C:\BioTrackBackups'
 
 function Write-Step($msg) {
+    $script:CurrentStage = $msg
     Write-Host "`n======================================================================" -ForegroundColor Cyan
     Write-Host "  $msg" -ForegroundColor Cyan
     Write-Host "======================================================================" -ForegroundColor Cyan
@@ -150,6 +156,7 @@ function Set-IniKeyInSection($filePath, $sectionName, $key, $value) {
     Set-Content -Path $filePath -Value $lines -Encoding ASCII
 }
 
+try {
 # ==============================================================================
 # 1. INTERACTIVE CLIENT CONFIGURATION PROMPTS
 # ==============================================================================
@@ -358,11 +365,22 @@ $totalRamGB = [math]::Floor((Get-CimInstance Win32_ComputerSystem).TotalPhysical
 $innodbGB = [math]::Max(1, [math]::Min(8, [math]::Floor($totalRamGB * 0.4)))
 Write-Host "Detected Host RAM: ${totalRamGB}GB -> Allocating ${innodbGB}G to MariaDB innodb_buffer_pool_size." -ForegroundColor White
 
+# Gracefully stop any standalone XAMPP Control Panel mysqld.exe before editing my.ini / starting service
+$standaloneMysql = Get-Process -Name 'mysqld' -ErrorAction SilentlyContinue
+if ($standaloneMysql) {
+    Write-Host "Stopping existing XAMPP mysqld process cleanly before applying tuning..." -ForegroundColor White
+    try { & "$XamppDir\mysql\bin\mysqladmin.exe" -u root shutdown 2>$null } catch {}
+    Start-Sleep -Seconds 2
+    Get-Process -Name 'mysqld' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+}
+
 $myIni = "$XamppDir\mysql\bin\my.ini"
 if (Test-Path $myIni) {
     Backup-ConfigOnce $myIni
+    if (Test-Path "$myIni.biotrack.bak") {
+        Copy-Item "$myIni.biotrack.bak" $myIni -Force
+    }
     Set-IniKeyInSection $myIni 'mysqld' 'innodb_buffer_pool_size'        "${innodbGB}G"
-    Set-IniKeyInSection $myIni 'mysqld' 'innodb_log_file_size'           '256M'
     Set-IniKeyInSection $myIni 'mysqld' 'innodb_flush_log_at_trx_commit' '2'
     Set-IniKeyInSection $myIni 'mysqld' 'max_connections'                '500'
     Set-IniKeyInSection $myIni 'mysqld' 'max_allowed_packet'             '256M'
@@ -399,11 +417,23 @@ if (-not $mysqlSvc) {
     & "$XamppDir\mysql\bin\mysqld.exe" --install mysql --defaults-file="$myIni" | Out-Null
     sc.exe config mysql start= auto | Out-Null
 }
-Restart-Service -Name 'mysql' -Force
+try {
+    Restart-Service -Name 'mysql' -Force
+} catch {
+    $mysqlErrLog = "$XamppDir\mysql\data\mysql_error.log"
+    if (Test-Path $mysqlErrLog) {
+        Write-Host "`n--- Last 15 lines of $mysqlErrLog ---" -ForegroundColor Yellow
+        Get-Content $mysqlErrLog -Tail 15 | ForEach-Object { Write-Host $_ -ForegroundColor Yellow }
+    }
+    throw "Failed to start XAMPP MariaDB ('mysql') Windows Service: $($_.Exception.Message)"
+}
 Start-Sleep -Seconds 3
 
 $sqlCreate = "CREATE DATABASE IF NOT EXISTS ``$DbName`` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
 & "$XamppDir\mysql\bin\mysql.exe" -u root -e $sqlCreate
+if ($LASTEXITCODE -ne 0) {
+    throw "mysql.exe failed to create database '$DbName' (exit code $LASTEXITCODE). If your XAMPP root user has a password, update DATABASE_URL in .env."
+}
 Write-Ok "Database '$DbName' ready in XAMPP MariaDB."
 
 # ==============================================================================
@@ -670,6 +700,13 @@ if ($vhostsRaw -match '(?s)# >>> BIOTRACK_LAN_BEGIN.*?# <<< BIOTRACK_LAN_END') {
 }
 Set-Content -Path $vhostsConf -Value $vhostsRaw -Encoding ASCII
 
+# Stop any standalone XAMPP Control Panel httpd.exe and verify Apache config syntax first
+Get-Process -Name 'httpd' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+$syntaxCheck = & "$XamppDir\apache\bin\httpd.exe" -t 2>&1
+if ($LASTEXITCODE -ne 0) {
+    throw "Apache httpd.conf syntax check failed:`n$($syntaxCheck -join "`n")"
+}
+
 $apacheSvc = Get-Service -Name 'Apache2.4' -ErrorAction SilentlyContinue
 if (-not $apacheSvc) {
     & "$XamppDir\apache\bin\httpd.exe" -k install -n "Apache2.4" | Out-Null
@@ -706,10 +743,36 @@ Write-Ok "Scheduled nightly MariaDB backup at 23:30 -> $BackupDir (30-day retent
 # ==============================================================================
 Write-Step "9/9  Deployment Summary for $ClientName"
 Write-Host ""
+Write-Host "  Install Directory:       $InstallRoot" -ForegroundColor White
 Write-Host "  LAN Web Portal (HTTPS):  https://${LanIp}:${HttpsPort}/" -ForegroundColor Green
 Write-Host "  LAN Web Portal (HTTP):   http://${LanIp}:${HttpPort}/" -ForegroundColor Green
 Write-Host "  ZKTeco ADMS Push URL:    http://${LanIp}:${HttpPort}/iclock/cdata" -ForegroundColor Cyan
 Write-Host "  Default Admin Login:     admin@attendance.local / ChangeMe@123!" -ForegroundColor Yellow
 Write-Host "  Nightly DB Backups:      $BackupDir (30-day rotation)" -ForegroundColor White
 Write-Host "  Auto-Start Services:     Apache2.4, mysql, BioAttendanceBackend" -ForegroundColor White
+Write-Host "  Full Setup Log Saved:    $LogPath" -ForegroundColor Gray
 Write-Host ""
+} catch {
+    Write-Host ""
+    Write-Host "======================================================================" -ForegroundColor Red
+    Write-Host "  [SETUP ERROR] Failed during: $($script:CurrentStage)" -ForegroundColor Red
+    Write-Host "======================================================================" -ForegroundColor Red
+    Write-Host "  Message : $($_.Exception.Message)" -ForegroundColor Red
+    if ($_.InvocationInfo -and $_.InvocationInfo.Line) {
+        Write-Host "  Command : $($_.InvocationInfo.Line.Trim())" -ForegroundColor Yellow
+    }
+    Write-Host ""
+    Write-Host "  Full log saved to: $LogPath" -ForegroundColor Cyan
+    Write-Host "  Desktop copy     : $DesktopLogPath" -ForegroundColor Cyan
+    Write-Host "  Paste the error above (or BioTrack_Setup_Log.txt) to troubleshoot." -ForegroundColor White
+    Write-Host "======================================================================" -ForegroundColor Red
+    $script:SetupFailed = $true
+} finally {
+    try { Stop-Transcript | Out-Null } catch {}
+    try {
+        if (Test-Path $LogPath) { Copy-Item -Path $LogPath -Destination $DesktopLogPath -Force -ErrorAction SilentlyContinue }
+    } catch {}
+    if ($script:SetupFailed) {
+        exit 1
+    }
+}
