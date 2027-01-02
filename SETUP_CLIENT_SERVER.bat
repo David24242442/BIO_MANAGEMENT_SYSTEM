@@ -505,8 +505,8 @@ DATABASE_URL="mysql+pymysql://root:@127.0.0.1:3306/${DbName}?charset=utf8mb4"
 JWT_SECRET_KEY="$jwtKey"
 JWT_ACCESS_TOKEN_EXPIRE_MINUTES=480
 BIOMETRIC_MASTER_KEY="$bioKey"
-BOOTSTRAP_ADMIN_EMAIL="admin@attendance.local"
-BOOTSTRAP_ADMIN_PASSWORD="ChangeMe@123!"
+BOOTSTRAP_ADMIN_EMAIL="Admin"
+BOOTSTRAP_ADMIN_PASSWORD="Admin@123"
 BOOTSTRAP_ADMIN_NAME="System Administrator"
 ENABLE_BACKGROUND_SYNC=true
 ZK_POLL_INTERVAL_SECONDS=300
@@ -830,7 +830,7 @@ Write-Host "  Install Directory:       $InstallRoot" -ForegroundColor White
 Write-Host "  LAN Web Portal (HTTPS):  https://${LanIp}:${HttpsPort}/" -ForegroundColor Green
 Write-Host "  LAN Web Portal (HTTP):   http://${LanIp}:${HttpPort}/" -ForegroundColor Green
 Write-Host "  ZKTeco ADMS Push URL:    http://${LanIp}:${HttpPort}/iclock/cdata" -ForegroundColor Cyan
-Write-Host "  Default Admin Login:     admin@attendance.local / ChangeMe@123!" -ForegroundColor Yellow
+Write-Host "  Default Admin Login:     Admin / Admin@123" -ForegroundColor Yellow
 Write-Host "  Nightly DB Backups:      $BackupDir (30-day rotation)" -ForegroundColor White
 Write-Host "  Auto-Start Services:     Apache2.4, mysql, BioAttendanceBackend" -ForegroundColor White
 Write-Host "  Full Setup Log Saved:    $LogPath" -ForegroundColor Gray

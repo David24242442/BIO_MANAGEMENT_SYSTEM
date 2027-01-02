@@ -6,7 +6,7 @@ import { useAuthStore } from '@/stores/auth';
 const auth = useAuthStore();
 const router = useRouter();
 
-const email = ref('admin@attendance.local');
+const email = ref('Admin');
 const password = ref('');
 const errorMsg = ref('');
 
@@ -42,15 +42,15 @@ async function submitLogin(): Promise<void> {
 
       <form id="form-lan-login" style="display: flex; flex-direction: column; gap: 0.95rem" @submit.prevent="submitLogin">
         <div class="field">
-          <label for="input-login-email">Work Email</label>
+          <label for="input-login-email">Username or Work Email</label>
           <input
             id="input-login-email"
             v-model="email"
-            type="email"
+            type="text"
             class="input"
             required
             autocomplete="username"
-            placeholder="admin@attendance.local"
+            placeholder="Admin"
           />
         </div>
 

@@ -29,8 +29,8 @@ class Settings(BaseModel):
 
     biometric_master_key: str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
-    bootstrap_admin_email: str = "admin@attendance.local"
-    bootstrap_admin_password: str = "ChangeMe@123!"
+    bootstrap_admin_email: str = "Admin"
+    bootstrap_admin_password: str = "Admin@123"
     bootstrap_admin_name: str = "System Administrator"
 
     enable_background_sync: bool = False
