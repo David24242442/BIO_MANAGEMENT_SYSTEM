@@ -169,9 +169,16 @@ $HttpPort = Read-Host "HTTP Port (must start from 1000+) [1080]"
 if ([string]::IsNullOrWhiteSpace($HttpPort)) { $HttpPort = "1080" }
 if ([int]$HttpPort -lt 1000 -or [int]$HttpPort -gt 65535) { throw "HTTP Port must be between 1000 and 65535." }
 
-$HttpsPort = Read-Host "HTTPS Port (must start from 1000+) [10443]"
-if ([string]::IsNullOrWhiteSpace($HttpsPort)) { $HttpsPort = "10443" }
+$HttpsPort = Read-Host "HTTPS Port (must start from 1000+ and differ from HTTP $HttpPort) [10443]"
+if ([string]::IsNullOrWhiteSpace($HttpsPort)) {
+    $HttpsPort = if ($HttpPort -eq '10443') { '10444' } else { '10443' }
+}
 if ([int]$HttpsPort -lt 1000 -or [int]$HttpsPort -gt 65535) { throw "HTTPS Port must be between 1000 and 65535." }
+if ($HttpsPort -eq $HttpPort) {
+    $HttpsPort = [string]([int]$HttpPort + 443)
+    if ([int]$HttpsPort -gt 65535) { $HttpsPort = [string]([int]$HttpPort + 1) }
+    Write-Warn "HTTPS port cannot equal HTTP port ($HttpPort). Automatically assigned HTTPS port: $HttpsPort."
+}
 
 $DbName = Read-Host "MariaDB / MySQL Database Name [bio_attendance]"
 if ([string]::IsNullOrWhiteSpace($DbName)) { $DbName = "bio_attendance" }
@@ -179,13 +186,18 @@ if ([string]::IsNullOrWhiteSpace($DbName)) { $DbName = "bio_attendance" }
 $TimeZone = Read-Host "Office Timezone [Africa/Accra]"
 if ([string]::IsNullOrWhiteSpace($TimeZone)) { $TimeZone = "Africa/Accra" }
 
-$CustomInstallRoot = Read-Host "Install Directory [$InstallRoot]"
+$CustomInstallRoot = Read-Host "Install Directory (press ENTER to use $InstallRoot, or enter full path e.g. D:\xampp\htdocs\bio)"
 if (-not [string]::IsNullOrWhiteSpace($CustomInstallRoot)) {
-    $InstallRoot = $CustomInstallRoot.Trim().TrimEnd('\')
-    $RepoRoot    = $InstallRoot
-    $BackendDir  = Join-Path $InstallRoot 'backend'
-    $FrontendDir = Join-Path $InstallRoot 'frontend'
-    $HtdocsApp   = Join-Path $InstallRoot 'dist'
+    $trimmedDir = $CustomInstallRoot.Trim().Trim('"').TrimEnd('\')
+    if ($trimmedDir -match '^[A-Za-z]:\\') {
+        $InstallRoot = $trimmedDir
+        $RepoRoot    = $InstallRoot
+        $BackendDir  = Join-Path $InstallRoot 'backend'
+        $FrontendDir = Join-Path $InstallRoot 'frontend'
+        $HtdocsApp   = Join-Path $InstallRoot 'dist'
+    } else {
+        Write-Warn "Ignoring non-path input '$trimmedDir' — keeping default directory: $InstallRoot"
+    }
 }
 
 $LanIp = Get-PrimaryLanIp
@@ -343,13 +355,17 @@ if (-not $nssmCmd -and -not (Test-Path 'C:\Windows\System32\nssm.exe')) {
     Write-Warn "NSSM (Windows Service Manager) not found."
     try {
         Install-WithWinget 'NSSM.NSSM' 'NSSM Service Manager'
-    } catch {
-        Ensure-InternetForDownload "Downloading NSSM directly"
+    } catch {}
+    Refresh-SessionPath
+    if (-not (Get-Command nssm -ErrorAction SilentlyContinue) -and -not (Test-Path 'C:\Windows\System32\nssm.exe')) {
+        Ensure-InternetForDownload "Downloading NSSM directly to C:\Windows\System32\nssm.exe"
         $zipPath = "$env:TEMP\nssm.zip"
         $extractDir = "$env:TEMP\nssm_extract"
-        Invoke-WebRequest -Uri 'https://nssm.cc/release/nssm-2.24.zip' -OutFile $zipPath
+        if (Test-Path $extractDir) { Remove-Item $extractDir -Recurse -Force }
+        Invoke-WebRequest -Uri 'https://nssm.cc/release/nssm-2.24.zip' -OutFile $zipPath -UseBasicParsing
         Expand-Archive -Path $zipPath -DestinationPath $extractDir -Force
         $exe = Get-ChildItem -Path $extractDir -Recurse -Filter 'nssm.exe' | Where-Object { $_.DirectoryName -like '*win64*' } | Select-Object -First 1
+        if (-not $exe) { throw "Failed to locate win64 nssm.exe inside downloaded archive." }
         Copy-Item $exe.FullName 'C:\Windows\System32\nssm.exe' -Force
     }
 }
@@ -469,20 +485,34 @@ ZK_CONNECT_TIMEOUT_SECONDS=8
 
 $venvPython = Join-Path $BackendDir '.venv\Scripts\python.exe'
 $venvPip    = Join-Path $BackendDir '.venv\Scripts\pip.exe'
-if (-not (Test-Path $venvPython)) {
-    Push-Location $BackendDir
-    & $PythonExe -m venv .venv
-    Pop-Location
-}
+$prevEap = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
+try {
+    if (-not (Test-Path $venvPython)) {
+        Push-Location $BackendDir
+        & $PythonExe -m venv .venv
+        $venvCode = $LASTEXITCODE
+        Pop-Location
+        if ($venvCode -ne 0 -or -not (Test-Path $venvPython)) {
+            throw "Failed to create Python virtual environment at $BackendDir\.venv"
+        }
+    }
 
-$hasFastApi = $false
-try { & $venvPython -c "import fastapi, pymysql, zk, openpyxl, reportlab" 2>$null; if ($LASTEXITCODE -eq 0) { $hasFastApi = $true } } catch {}
-if (-not $hasFastApi) {
-    Ensure-InternetForDownload "Installing Python backend dependencies (FastAPI, PyMySQL, pyzk, openpyxl, ReportLab)"
-    Push-Location $BackendDir
-    & $venvPip install --upgrade pip
-    & $venvPython -c "import subprocess, sys, tomllib; deps = tomllib.load(open('pyproject.toml','rb'))['project']['dependencies']; subprocess.check_call([sys.executable, '-m', 'pip', 'install', *deps])"
-    Pop-Location
+    & $venvPython -c "import fastapi, pymysql, zk, openpyxl, reportlab" 2>$null
+    $hasFastApi = ($LASTEXITCODE -eq 0)
+    if (-not $hasFastApi) {
+        Ensure-InternetForDownload "Installing Python backend dependencies (FastAPI, PyMySQL, pyzk, openpyxl, ReportLab)"
+        Push-Location $BackendDir
+        & $venvPython -m pip install --upgrade pip
+        & $venvPython -c "import subprocess, sys, tomllib; deps = tomllib.load(open('pyproject.toml','rb'))['project']['dependencies']; subprocess.check_call([sys.executable, '-m', 'pip', 'install', *deps])"
+        $pipCode = $LASTEXITCODE
+        Pop-Location
+        if ($pipCode -ne 0) {
+            throw "pip failed to install backend dependencies (exit code $pipCode)."
+        }
+    }
+} finally {
+    $ErrorActionPreference = $prevEap
 }
 Write-Ok "Python virtual environment and ZKTeco/FastAPI dependencies ready."
 
@@ -773,6 +803,7 @@ Write-Host ""
         if (Test-Path $LogPath) { Copy-Item -Path $LogPath -Destination $DesktopLogPath -Force -ErrorAction SilentlyContinue }
     } catch {}
     if ($script:SetupFailed) {
+        Read-Host "Press ENTER to close this window"
         exit 1
     }
 }
