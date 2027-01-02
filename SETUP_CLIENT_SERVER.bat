@@ -161,47 +161,83 @@ try {
 # 1. INTERACTIVE CLIENT CONFIGURATION PROMPTS
 # ==============================================================================
 Write-Step "1/9  Client & Network Configuration"
+Write-Host "Press ENTER on any question to accept the recommended default in [brackets]." -ForegroundColor Gray
 
-$ClientName = Read-Host "Company / Client Name [BioTrack Client Office]"
+Write-Host "`n1) Company / Client Name (shown in the app title & SSL certificate):" -ForegroundColor White
+$ClientName = Read-Host "   Enter Company Name [BioTrack Client Office]"
 if ([string]::IsNullOrWhiteSpace($ClientName)) { $ClientName = "BioTrack Client Office" }
 
-$HttpPort = Read-Host "HTTP Port (must start from 1000+) [1080]"
+Write-Host "`n2) Web Portal Ports (use numbers from 1000 to 65535; HTTP and HTTPS must be DIFFERENT):" -ForegroundColor White
+$HttpPort = Read-Host "   Standard HTTP Port (also used by ZKTeco terminals) [1080]"
 if ([string]::IsNullOrWhiteSpace($HttpPort)) { $HttpPort = "1080" }
 if ([int]$HttpPort -lt 1000 -or [int]$HttpPort -gt 65535) { throw "HTTP Port must be between 1000 and 65535." }
 
-$HttpsPort = Read-Host "HTTPS Port (must start from 1000+ and differ from HTTP $HttpPort) [10443]"
-if ([string]::IsNullOrWhiteSpace($HttpsPort)) {
-    $HttpsPort = if ($HttpPort -eq '10443') { '10444' } else { '10443' }
-}
+$defaultHttps = if ($HttpPort -eq '10443') { '10444' } else { '10443' }
+$HttpsPort = Read-Host "   Secure HTTPS Port (encrypted browser access, must differ from $HttpPort) [$defaultHttps]"
+if ([string]::IsNullOrWhiteSpace($HttpsPort)) { $HttpsPort = $defaultHttps }
 if ([int]$HttpsPort -lt 1000 -or [int]$HttpsPort -gt 65535) { throw "HTTPS Port must be between 1000 and 65535." }
 if ($HttpsPort -eq $HttpPort) {
     $HttpsPort = [string]([int]$HttpPort + 443)
     if ([int]$HttpsPort -gt 65535) { $HttpsPort = [string]([int]$HttpPort + 1) }
-    Write-Warn "HTTPS port cannot equal HTTP port ($HttpPort). Automatically assigned HTTPS port: $HttpsPort."
+    Write-Warn "HTTPS port cannot be the same as HTTP port ($HttpPort). Automatically assigned HTTPS port: $HttpsPort."
 }
 
-$DbName = Read-Host "MariaDB / MySQL Database Name [bio_attendance]"
+Write-Host "`n3) Database Name (created automatically inside XAMPP MariaDB/MySQL):" -ForegroundColor White
+$DbName = Read-Host "   Enter Database Name [bio_attendance]"
 if ([string]::IsNullOrWhiteSpace($DbName)) { $DbName = "bio_attendance" }
 
-$TimeZone = Read-Host "Office Timezone [Africa/Accra]"
+Write-Host "`n4) Office Timezone (used for shift schedules & ZKTeco clock sync):" -ForegroundColor White
+$TimeZone = Read-Host "   Enter Timezone [Africa/Accra]"
 if ([string]::IsNullOrWhiteSpace($TimeZone)) { $TimeZone = "Africa/Accra" }
 
-$CustomInstallRoot = Read-Host "Install Directory (press ENTER to use $InstallRoot, or enter full path e.g. D:\xampp\htdocs\bio)"
-if (-not [string]::IsNullOrWhiteSpace($CustomInstallRoot)) {
-    $trimmedDir = $CustomInstallRoot.Trim().Trim('"').TrimEnd('\')
-    if ($trimmedDir -match '^[A-Za-z]:\\') {
-        $InstallRoot = $trimmedDir
-        $RepoRoot    = $InstallRoot
-        $BackendDir  = Join-Path $InstallRoot 'backend'
-        $FrontendDir = Join-Path $InstallRoot 'frontend'
-        $HtdocsApp   = Join-Path $InstallRoot 'dist'
-    } else {
-        Write-Warn "Ignoring non-path input '$trimmedDir' — keeping default directory: $InstallRoot"
+Write-Host "`n5) Choose Which Hard Drive to Store the App & XAMPP VirtualHost Files:" -ForegroundColor White
+$fixedDrives = @(Get-CimInstance Win32_LogicalDisk -Filter "DriveType=3" | Sort-Object DeviceID)
+if ($fixedDrives.Count -eq 0) {
+    $selectedDrive = 'C:'
+} else {
+    for ($i = 0; $i -lt $fixedDrives.Count; $i++) {
+        $drv = $fixedDrives[$i]
+        $freeGB = [math]::Round($drv.FreeSpace / 1GB, 1)
+        $label = if ([string]::IsNullOrWhiteSpace($drv.VolumeName)) { 'Local Disk' } else { $drv.VolumeName }
+        Write-Host ("   [{0}] {1}\   ({2} - {3} GB free)" -f ($i + 1), $drv.DeviceID, $label, $freeGB) -ForegroundColor Cyan
+    }
+    $driveChoice = Read-Host "   Select Drive Number (1-$($fixedDrives.Count)) or Drive Letter [1]"
+    $selectedDrive = $fixedDrives[0].DeviceID
+    if (-not [string]::IsNullOrWhiteSpace($driveChoice)) {
+        $cleanChoice = $driveChoice.Trim().TrimEnd('\').TrimEnd(':').ToUpper()
+        if ($cleanChoice -match '^\d+$') {
+            $idx = [int]$cleanChoice - 1
+            if ($idx -ge 0 -and $idx -lt $fixedDrives.Count) {
+                $selectedDrive = $fixedDrives[$idx].DeviceID
+            } else {
+                Write-Warn "Invalid drive number '$cleanChoice' — defaulting to $selectedDrive"
+            }
+        } else {
+            $matchedDrv = $fixedDrives | Where-Object { $_.DeviceID -eq "${cleanChoice}:" } | Select-Object -First 1
+            if ($matchedDrv) {
+                $selectedDrive = $matchedDrv.DeviceID
+            } else {
+                Write-Warn "Drive '$driveChoice' not found — defaulting to $selectedDrive"
+            }
+        }
     }
 }
 
+$InstallRoot = "${selectedDrive}\xampp\htdocs\bio-attendance"
+$RepoRoot    = $InstallRoot
+$BackendDir  = Join-Path $InstallRoot 'backend'
+$FrontendDir = Join-Path $InstallRoot 'frontend'
+$HtdocsApp   = Join-Path $InstallRoot 'dist'
+$BackupDir   = "${selectedDrive}\BioTrackBackups"
+
 $LanIp = Get-PrimaryLanIp
-Write-Ok "Client: '$ClientName' | Dir: $InstallRoot | LAN IP: $LanIp | HTTP: $HttpPort | HTTPS: $HttpsPort | DB: $DbName"
+Write-Host ""
+Write-Ok "Client Name      : $ClientName"
+Write-Ok "Selected Drive   : $selectedDrive\"
+Write-Ok "App & VHost Root : $InstallRoot  (Apache httpd serves $HtdocsApp)"
+Write-Ok "Nightly Backups  : $BackupDir"
+Write-Ok "LAN Network      : http://${LanIp}:${HttpPort}  |  https://${LanIp}:${HttpsPort}"
+Write-Ok "Database Name    : $DbName"
 
 # ==============================================================================
 # 2. DETECT & INSTALL MISSING PREREQUISITES (XAMPP, PYTHON, NODE, NSSM)
